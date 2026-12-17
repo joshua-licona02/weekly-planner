@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>The planner shows your calendar events on its pages and saves events you add, move or delete back to your calendar.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>The planner shows your calendar events on its pages and saves events you add, move or delete back to your calendar.</string>
+</dict>
+</plist>

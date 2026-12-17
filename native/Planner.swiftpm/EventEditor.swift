@@ -13,6 +13,8 @@ struct EventEditor: View {
     @State private var hasUntil: Bool
     @State private var until: Date
     @State private var open: Field?
+    @State private var destination: String          // "planner", or the id of the calendar it's saved to
+    @State private var errorText: String?
     @FocusState private var nameFocused: Bool
 
     private enum Field { case start, end, until }
@@ -27,9 +29,11 @@ struct EventEditor: View {
         _allDay = State(initialValue: e.startMin == nil)
         _start = State(initialValue: cal.date(byAdding: .minute, value: e.startMin ?? 9 * 60, to: firstDay) ?? firstDay)
         _end = State(initialValue: cal.date(byAdding: .minute, value: e.endMin ?? 10 * 60, to: lastDay) ?? lastDay)
-        _repeatRule = State(initialValue: e.repeatRule)
-        _hasUntil = State(initialValue: e.until != nil)
-        _until = State(initialValue: e.until.flatMap { Week.date(fromKey: $0) }
+        let untilKey = e.isCalendar ? e.ekUntil : e.until
+        _repeatRule = State(initialValue: e.isCalendar ? (e.ekRepeat ?? "none") : e.repeatRule)
+        _hasUntil = State(initialValue: untilKey != nil)
+        _destination = State(initialValue: e.isCalendar ? String(e.cat.dropFirst(CalendarInfo.catPrefix.count)) : "planner")
+        _until = State(initialValue: untilKey.flatMap { Week.date(fromKey: $0) }
                        ?? (cal.date(byAdding: .month, value: 3, to: firstDay) ?? firstDay))
         _open = State(initialValue: nil)
     }
@@ -45,6 +49,20 @@ struct EventEditor: View {
                         .onSubmit { nameFocused = false }
                 }
 
+                if model.calendarEnabled && !model.writableCalendars.isEmpty {
+                    Section {
+                        Picker("Save to", selection: $destination) {
+                            if !draft.event.isCalendar { Text("Planner only").tag("planner") }
+                            ForEach(model.writableCalendars) { c in Text(c.title).tag(c.id) }
+                        }
+                    } footer: {
+                        if destination != "planner" {
+                            Text("Saved in your iPad's Calendar, so it also shows up in the Calendar app and on your other devices.")
+                        }
+                    }
+                }
+
+                if destination == "planner" {
                 Section("Category") {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 8)], spacing: 8) {
                         ForEach(model.categories) { c in
@@ -64,6 +82,7 @@ struct EventEditor: View {
                             .buttonStyle(.plain)
                         }
                     }
+                }
                 }
 
                 Section("When") {
@@ -87,8 +106,9 @@ struct EventEditor: View {
                 Section("Repeat") {
                     Picker("Repeat", selection: $repeatRule) {
                         ForEach(RepeatRule.options) { o in Text(o.name).tag(o.id) }
+                        if repeatRule == "custom" { Text("Custom (set in Calendar)").tag("custom") }
                     }
-                    if repeatRule != "none" {
+                    if repeatRule != "none" && repeatRule != "custom" {
                         Toggle("End repeat", isOn: $hasUntil)
                         if hasUntil {
                             dateRow("Repeat until", until, .until)
@@ -101,6 +121,7 @@ struct EventEditor: View {
                     }
                 }
 
+                if destination == "planner" {
                 Section("On the page") {
                     Stepper(value: $draft.event.lines, in: 1...Page.lines) {
                         Text(draft.event.lines == 1 ? "1 line tall" : "\(draft.event.lines) lines tall")
@@ -114,12 +135,24 @@ struct EventEditor: View {
                         LabeledContent("Hours (for stats)", value: String(format: "%.2g h", timedHours))
                     }
                 }
+                }
 
                 if !draft.isNew {
                     Section {
-                        Button(draft.event.repeats ? "Delete event (all repeats)" : "Delete event", role: .destructive) {
-                            model.delete(draft.event.id)
-                            dismiss()
+                        if draft.event.isCalendar {
+                            Button("Delete event", role: .destructive) { deleteFromCalendar(andFuture: false) }
+                            if repeatRule != "none" {
+                                Button("Delete this and all future events", role: .destructive) { deleteFromCalendar(andFuture: true) }
+                            }
+                        } else {
+                            Button(draft.event.repeats ? "Delete event (all repeats)" : "Delete event", role: .destructive) {
+                                model.delete(draft.event.id)
+                                dismiss()
+                            }
+                        }
+                    } footer: {
+                        if draft.event.isCalendar && repeatRule != "none" {
+                            Text("Changes to a repeating calendar event apply to this one only, unless you change how it repeats (that applies from this one on).")
                         }
                     }
                 }
@@ -138,7 +171,15 @@ struct EventEditor: View {
                 if end < newStart { end = allDay ? newStart : newStart.addingTimeInterval(3600) }
                 if until < newStart { until = newStart }
             }
+            .alert("Planner", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(errorText ?? "")
+            }
             .onAppear {
+                if draft.isNew, !draft.event.isCalendar, model.calendarEnabled, let d = model.defaultCalendarID {
+                    destination = d
+                }
                 // New events: put the cursor in the name and bring up the keyboard right away.
                 if draft.isNew {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { nameFocused = true }
@@ -186,9 +227,32 @@ struct EventEditor: View {
             e.endMin = cal.component(.hour, from: finish) * 60 + cal.component(.minute, from: finish)
             e.hrs = timedHours
         }
+        if destination != "planner" {
+            e.cat = CalendarInfo.catPrefix + destination
+            e.repeatRule = "none"
+            e.until = nil
+            e.ekRepeat = repeatRule
+            e.ekUntil = (repeatRule != "none" && repeatRule != "custom" && hasUntil) ? Week.key(until) : nil
+            let createNew = draft.isNew || !draft.event.isCalendar
+            if let problem = model.saveToCalendar(e, calendarID: destination, isNew: createNew) {
+                errorText = problem
+                return
+            }
+            if !draft.isNew && !draft.event.isCalendar { model.delete(draft.event.id) }   // it moved from the planner into Calendar
+            dismiss()
+            return
+        }
         e.repeatRule = repeatRule
         e.until = (repeatRule != "none" && hasUntil) ? Week.key(until) : nil
         model.upsert(e)
         dismiss()
+    }
+
+    private func deleteFromCalendar(andFuture: Bool) {
+        if let problem = model.deleteFromCalendar(draft.event.id, andFuture: andFuture) {
+            errorText = problem
+        } else {
+            dismiss()
+        }
     }
 }
