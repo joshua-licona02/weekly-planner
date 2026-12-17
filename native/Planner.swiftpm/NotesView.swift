@@ -33,12 +33,12 @@ struct NotesView: View {
                 noteList
                     .frame(width: 270)
                     .transition(.move(edge: .leading))
-                Rectangle().fill(Color(t.border)).frame(width: 2)
+                Divider()
             }
             if let note = model.notes.first(where: { $0.id == model.currentNoteID }) {
                 VStack(spacing: 0) {
                     titleBar(note)
-                    Rectangle().fill(Color(t.border)).frame(height: 2)
+                    Divider()
                     NotesCanvas(noteID: note.id)
                 }
             } else {
@@ -47,7 +47,8 @@ struct NotesView: View {
         }
         .foregroundStyle(Color(t.ink))
         .background(Color(t.paper))
-        .overlay(Rectangle().stroke(Color(t.border), lineWidth: 2))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color(t.line), lineWidth: 1))
         .confirmationDialog("Delete this note?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible, presenting: deleting) { note in
             Button("Delete “\(note.title.isEmpty ? "Untitled note" : note.title)”", role: .destructive) {
@@ -72,27 +73,33 @@ struct NotesView: View {
                 Button {
                     withAnimation { model.newNote() }
                 } label: {
-                    Label("New note", systemImage: "square.and.pencil")
+                    Image(systemName: "square.and.pencil").font(.title3)
                 }
-                .buttonStyle(.borderedProminent)
                 .tint(Color(t.accent))
+                .accessibilityLabel("New note")
             }
-            .padding(12)
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Color(t.muted))
-                TextField("Search titles", text: $search)
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search", text: $search)
                     .textFieldStyle(.plain)
                     .autocorrectionDisabled()
+                if !search.isEmpty {
+                    Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        .buttonStyle(.plain)
+                }
             }
             .padding(8)
-            .background(Color(t.header), in: RoundedRectangle(cornerRadius: 9))
-            .padding(.horizontal, 12)
+            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(.horizontal, 16)
             .padding(.bottom, 8)
 
             List {
                 ForEach(filtered) { note in
                     noteRow(note)
-                        .listRowBackground(note.id == model.currentNoteID ? Color(t.header) : Color(t.paper))
+                        .listRowBackground(note.id == model.currentNoteID ? Color(t.accent).opacity(0.18) : Color(.secondarySystemGroupedBackground))
                         .swipeActions {
                             Button(role: .destructive) { deleting = note } label: {
                                 Label("Delete", systemImage: "trash")
@@ -107,14 +114,15 @@ struct NotesView: View {
                 if filtered.isEmpty && !model.notes.isEmpty {
                     Text("No titles match “\(search)”.")
                         .font(.callout)
-                        .foregroundStyle(Color(t.muted))
-                        .listRowBackground(Color(t.paper))
+                        .foregroundStyle(.secondary)
+                        .listRowBackground(Color(.secondarySystemGroupedBackground))
                 }
             }
-            .listStyle(.plain)
+            .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
         }
-        .background(Color(t.paper))
+        .foregroundStyle(.primary)
+        .background(Color(.systemGroupedBackground))
     }
 
     private func noteRow(_ note: NoteInfo) -> some View {
@@ -127,14 +135,14 @@ struct NotesView: View {
                     .lineLimit(1)
                 Text("Edited \(note.modified.formatted(date: .abbreviated, time: .shortened))")
                     .font(.caption)
-                    .foregroundStyle(Color(model.theme.muted))
+                    .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(Color(model.theme.ink))
+        .foregroundStyle(.primary)
     }
 
     private func titleBar(_ note: NoteInfo) -> some View {
@@ -151,16 +159,17 @@ struct NotesView: View {
                 .textFieldStyle(.plain)
             Text(note.created.formatted(date: .abbreviated, time: .omitted))
                 .font(.caption)
-                .foregroundStyle(Color(t.muted))
+                .foregroundStyle(.secondary)
             Button(role: .destructive) { deleting = note } label: {
                 Image(systemName: "trash").font(.title3)
             }
             .accessibilityLabel("Delete this note")
         }
         .tint(Color(t.accent))
+        .foregroundStyle(.primary)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(Color(t.header))
+        .background(.bar)
     }
 
     private var emptyState: some View {
