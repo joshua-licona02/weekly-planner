@@ -114,6 +114,7 @@ final class CalendarStore {
         }
         let r = repeatInfo(ev)
         p.ekID = ident
+        p.ekCal = calID
         p.ekRepeat = r.rule
         p.ekUntil = r.until
         return p

@@ -36,19 +36,31 @@ struct SettingsView: View {
                                                                set: { model.setCalendarEnabled($0) }))
                     if model.calendarEnabled && model.calendarGranted {
                         ForEach(model.calendarList) { c in
-                            Button {
-                                model.setCalendarVisible(c.id, !model.isCalendarVisible(c.id))
-                            } label: {
+                            Toggle(isOn: Binding(get: { model.isCalendarVisible(c.id) },
+                                                 set: { model.setCalendarVisible(c.id, $0) })) {
                                 HStack(spacing: 10) {
-                                    Circle().fill(Color(UIColor(hexString: c.color))).frame(width: 14, height: 14)
+                                    Circle().fill(Color(model.color(for: model.categoryID(forCalendar: c.id))))
+                                        .frame(width: 14, height: 14)
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text(c.title).foregroundStyle(Color.primary)
+                                        Text(c.title)
                                         Text(c.writable ? c.account : "\(c.account) · read-only")
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
-                                    Spacer()
-                                    if model.isCalendarVisible(c.id) { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
                                 }
+                            }
+                            if model.isCalendarVisible(c.id) {
+                                Picker("Category", selection: Binding(
+                                    get: { model.calendarCategoryMap[c.id] ?? "auto" },
+                                    set: { v in
+                                        if v == "auto" { model.calendarCategoryMap.removeValue(forKey: c.id) }
+                                        else { model.calendarCategoryMap[c.id] = v }
+                                    })) {
+                                    Text("Match automatically").tag("auto")
+                                    ForEach(model.categories) { cat in Text(cat.name).tag(cat.id) }
+                                    Text("Calendar's own color").tag("")
+                                }
+                                .font(.callout)
+                                .padding(.leading, 24)
                             }
                         }
                         if !model.writableCalendars.isEmpty {
@@ -66,7 +78,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Calendar")
                 } footer: {
-                    Text("Shows the calendars on this iPad (iCloud, Google, Outlook … whatever is in Settings ▸ Calendar) right on your planner pages and in Month view. Changes you make on your phone appear here within seconds, and events you add, move, stretch or delete here are saved to the real calendar. Calendar events pick the writing line that's free; add a line with + if a day is full. Your own handwritten planner events stay separate and are never sent to a calendar unless you choose one in the event card.")
+                    Text("Shows the calendars on this iPad (iCloud, Google, Outlook … whatever is in Settings ▸ Calendar) right on your planner pages and in Month view. Changes you make on your phone appear here within seconds, and events you add, move, stretch or delete here are saved to the real calendar. Each calendar's events use the planner category with the same name (Work, Church, School …) so colors match; change that per calendar if you like. Events that appear twice, or that are US holidays the planner already shows, are only shown once. Calendar events pick the writing line that's free; add a line with + if a day is full. Your own handwritten planner events stay separate and are never sent to a calendar unless you choose one in the event card.")
                 }
 
                 Section {

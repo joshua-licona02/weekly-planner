@@ -23,6 +23,8 @@ struct ContentView: View {
             }
         }
         .background(Color(model.theme.desk).ignoresSafeArea())
+        .tint(Color(model.theme.accent))
+        .preferredColorScheme(model.theme.dark ? .dark : nil)
         .overlay(alignment: .top) {
             if model.fullScreen {
                 Button {
@@ -87,8 +89,8 @@ struct ContentView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .foregroundStyle(.white)
-        .background(Color(model.theme.chrome).ignoresSafeArea(edges: .top))
+        .background(.bar, ignoresSafeAreaEdges: .top)       // the standard translucent iOS bar
+        .overlay(alignment: .bottom) { Divider() }
     }
 
     @ViewBuilder private var navButtons: some View {
@@ -109,10 +111,10 @@ struct ContentView: View {
             HStack(spacing: 6) {
                 VStack(spacing: 0) {
                     Text(titleText).font(.headline)
-                    if model.screen == .planner { Text(model.subtitle).font(.caption).opacity(0.8) }
+                    if model.screen == .planner { Text(model.subtitle).font(.caption).foregroundStyle(.secondary) }
                 }
                 if hasDates {
-                    Image(systemName: "chevron.down.circle.fill").font(.callout).opacity(0.8)
+                    Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(.tint)
                 }
             }
             .lineLimit(1)
@@ -131,34 +133,16 @@ struct ContentView: View {
         }
         .pickerStyle(.segmented)
         .frame(width: 340)
-        .environment(\.colorScheme, .dark)
     }
 
-    /// Two clearly labeled halves instead of one button that flips.
+    /// Standard iOS segmented control: Write (Apple Pencil) or Events.
     private var modeSwitch: some View {
-        HStack(spacing: 2) {
-            modeHalf("Write", "pencil.tip", .write)
-            modeHalf("Events", "rectangle.stack.badge.plus", .events)
+        Picker("Mode", selection: $model.mode) {
+            Text("Write").tag(InputMode.write)
+            Text("Events").tag(InputMode.events)
         }
-        .padding(3)
-        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
-        .fixedSize()
-    }
-
-    private func modeHalf(_ title: String, _ icon: String, _ mode: InputMode) -> some View {
-        let on = model.mode == mode
-        return Button {
-            model.mode = mode
-        } label: {
-            Label(title, systemImage: icon)
-                .font(.callout.weight(.semibold))
-                .padding(.horizontal, 12)
-                .frame(height: 34)
-                .foregroundStyle(on ? Color(model.theme.chrome) : Color.white)
-                .background(on ? Color.white : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
+        .pickerStyle(.segmented)
+        .frame(width: 190)
     }
 
     @ViewBuilder private var actionButtons: some View {
@@ -277,15 +261,17 @@ struct ContentView: View {
     }
 }
 
+/// A plain iOS toolbar button: tinted symbol, soft highlight while pressed.
 struct BarButtonStyle: ButtonStyle {
     var highlighted = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.body.weight(.semibold))
+            .font(.system(size: 18, weight: .regular))
+            .foregroundStyle(.tint)
             .padding(.horizontal, 4)
-            .frame(minHeight: 40)
-            .background(Color.white.opacity(highlighted ? 0.4 : (configuration.isPressed ? 0.3 : 0.14)),
-                        in: RoundedRectangle(cornerRadius: 9))
+            .frame(minWidth: 40, minHeight: 40)
+            .background(Color.primary.opacity(highlighted ? 0.14 : (configuration.isPressed ? 0.12 : 0)),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }

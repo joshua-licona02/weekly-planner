@@ -17,6 +17,7 @@ struct PlannerEvent: Codable, Identifiable, Equatable {
 
     // Only set on events that come from the iPad's Calendar (never saved in the planner's own files).
     var ekID: String?       // the calendar event's identifier
+    var ekCal: String?      // which calendar it lives in
     var ekRepeat: String?   // its repeat as seen by the planner: "none", "daily" … or "custom" (only Calendar can edit those)
     var ekUntil: String?    // last day of its repeat, "yyyy-MM-dd"
 
@@ -43,6 +44,7 @@ struct PlannerEvent: Codable, Identifiable, Equatable {
         repeatRule = (try? c.decode(String.self, forKey: .repeatRule)) ?? "none"
         until = try? c.decode(String.self, forKey: .until)
         ekID = try? c.decode(String.self, forKey: .ekID)
+        ekCal = try? c.decode(String.self, forKey: .ekCal)
         ekRepeat = try? c.decode(String.self, forKey: .ekRepeat)
         ekUntil = try? c.decode(String.self, forKey: .ekUntil)
     }
