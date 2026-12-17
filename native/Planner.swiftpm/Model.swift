@@ -168,7 +168,9 @@ struct WebBackup: Decodable {
 }
 
 final class PlannerModel: ObservableObject {
-    @Published var weekStart: Date = Week.start(of: Date())
+    @Published var weekStart: Date = Week.start(of: Date()) {
+        didSet { ensureCalendarWindow(around: Week.day(3, of: weekStart)) }
+    }
     @Published var pagesShown: Int = 1
     @Published var showTools: Bool = true
     @Published var fullScreen: Bool = false
@@ -182,21 +184,64 @@ final class PlannerModel: ObservableObject {
     @Published var currentCat: String = "work"
     @Published var draft: EventDraft?
     @Published var showSettings = false
-    @Published var monthAnchor: Date = Date()
+    @Published var monthAnchor: Date = Date() {
+        didSet { ensureCalendarWindow(around: monthAnchor) }
+    }
     @Published var storageName: String = Storage.shared.displayName
     @Published var themeID: String {
         didSet { UserDefaults.standard.set(themeID, forKey: "theme") }
     }
+    /// The planner's own events (the ones saved in the planner's files).
     @Published var events: [PlannerEvent] = [] {
-        didSet { if !loading { Storage.shared.writeJSON(events, "events.json") } }
+        didSet {
+            if !loading { Storage.shared.writeJSON(events, "events.json") }
+            rebuildAllEvents()
+        }
     }
     @Published var categories: [EventCategory] = EventCategory.defaults {
-        didSet { if !loading { Storage.shared.writeJSON(categories, "categories.json") } }
+        didSet {
+            if !loading { Storage.shared.writeJSON(categories, "categories.json") }
+            rebuildAllCategories()
+        }
     }
     /// Lines added to a day with its + button (day key -> extra lines).
     @Published var extraLines: [String: Int] = [:] {
-        didSet { if !loading { Storage.shared.writeJSON(extraLines, DayLines.fileName) } }
+        didSet {
+            if !loading { Storage.shared.writeJSON(extraLines, DayLines.fileName) }
+            rebuildAllEvents()
+        }
     }
+
+    // MARK: calendar (EventKit)
+
+    /// "Show my calendars" in Settings.
+    @Published var calendarEnabled = false {
+        didSet { UserDefaults.standard.set(calendarEnabled, forKey: "calendarOn") }
+    }
+    /// Calendars switched off in Settings (everything else is shown, including calendars added later).
+    @Published var hiddenCalendars: Set<String> = [] {
+        didSet { UserDefaults.standard.set(Array(hiddenCalendars), forKey: "calendarsHidden") }
+    }
+    /// Calendar that typed events are saved to by default (nil = the planner only).
+    @Published var defaultCalendarID: String? = nil {
+        didSet { UserDefaults.standard.set(defaultCalendarID, forKey: "calendarDefault") }
+    }
+    @Published private(set) var calendarList: [CalendarInfo] = [] {
+        didSet { rebuildAllCategories() }
+    }
+    @Published private(set) var calendarEvents: [PlannerEvent] = [] {
+        didSet { rebuildAllEvents() }
+    }
+    /// The planner's own events plus the calendar's, with calendar events given free writing lines. Used for display.
+    @Published private(set) var allEvents: [PlannerEvent] = []
+    /// Own categories plus one per calendar (so calendar events get their calendar's color and name).
+    @Published private(set) var allCategories: [EventCategory] = EventCategory.defaults
+    @Published private(set) var calendarDenied = false
+
+    let calendarStore = CalendarStore()
+    private var calendarWindow: (from: Date, to: Date)?
+    private var calendarFocus = Date()
+    private var calendarReload: DispatchWorkItem?
     @Published var showFederalHolidays: Bool {
         didSet { UserDefaults.standard.set(showFederalHolidays, forKey: "holidaysFederal") }
     }
@@ -226,6 +271,11 @@ final class PlannerModel: ObservableObject {
         showObservances = UserDefaults.standard.object(forKey: "holidaysObservances") as? Bool ?? true
         currentNoteID = UserDefaults.standard.string(forKey: "currentNote")
         reloadFromStorage()
+        calendarEnabled = UserDefaults.standard.bool(forKey: "calendarOn")
+        hiddenCalendars = Set(UserDefaults.standard.stringArray(forKey: "calendarsHidden") ?? [])
+        defaultCalendarID = UserDefaults.standard.string(forKey: "calendarDefault")
+        calendarStore.onChange = { [weak self] in self?.calendarChanged() }
+        refreshCalendar()
     }
 
     var theme: PaperTheme { PaperTheme.all.first { $0.id == themeID } ?? PaperTheme.all[0] }
@@ -331,8 +381,8 @@ final class PlannerModel: ObservableObject {
 
     // MARK: categories
 
-    func color(for cat: String) -> UIColor { categories.first { $0.id == cat }?.uiColor ?? UIColor(hex: 0x9ca3af) }
-    func name(for cat: String) -> String { categories.first { $0.id == cat }?.name ?? "Other" }
+    func color(for cat: String) -> UIColor { allCategories.first { $0.id == cat }?.uiColor ?? UIColor(hex: 0x9ca3af) }
+    func name(for cat: String) -> String { allCategories.first { $0.id == cat }?.name ?? "Other" }
     func isUsed(_ cat: String) -> Bool { events.contains { $0.cat == cat } }
 
     func deleteCategories(at offsets: IndexSet) {
@@ -349,7 +399,7 @@ final class PlannerModel: ObservableObject {
 
     /// New event on a day, placed on the first writing line not already used by another event.
     func beginNew(date: Date) {
-        let taken = expandEvents(events, from: date, to: date).flatMap { Array($0.line..<($0.line + $0.lines)) }
+        let taken = expandEvents(allEvents, from: date, to: date).flatMap { Array($0.line..<($0.line + $0.lines)) }
         let line = (0..<lines(on: date)).first { !taken.contains($0) } ?? 0
         beginNew(date: date, line: line)
     }
@@ -370,6 +420,17 @@ final class PlannerModel: ObservableObject {
 
     /// A drag on the page: moving/stretching one occurrence moves/stretches its whole series.
     func commitDrag(from old: PlannerEvent, to new: PlannerEvent) {
+        if old.isCalendar {
+            // calendar events move/stretch by days; which writing line they sit on is automatic
+            var e = old
+            e.date = Week.key(Week.day(Week.days(from: old.start, to: new.start), of: old.start))
+            e.days = new.days
+            if e.date == old.date && e.days == old.days { return }      // only the line changed: nothing to save
+            if let problem = saveToCalendar(e, calendarID: old.cat.replacingOccurrences(of: CalendarInfo.catPrefix, with: ""), isNew: false) {
+                notice = problem
+            }
+            return
+        }
         guard var series = events.first(where: { $0.id == old.seriesID }) else { return }
         let shift = Week.days(from: old.start, to: new.start)
         series.date = Week.key(Week.day(shift, of: series.start))
@@ -380,6 +441,7 @@ final class PlannerModel: ObservableObject {
     }
 
     func upsert(_ e: PlannerEvent) {
+        if e.isCalendar { _ = saveToCalendar(e, calendarID: e.cat.replacingOccurrences(of: CalendarInfo.catPrefix, with: ""), isNew: false); return }
         var e = e
         e.lines = min(max(e.lines, 1), Page.lines)
         e.line = min(max(e.line, 0), max(lines(on: e.start) - e.lines, 0))
@@ -405,6 +467,149 @@ final class PlannerModel: ObservableObject {
         var list = events.filter { $0.id != id }
         if let e = e { list.append(e) }
         events = list
+    }
+
+    // MARK: calendar
+
+    var calendarGranted: Bool { calendarStore.isAuthorized }
+    var writableCalendars: [CalendarInfo] { calendarList.filter { $0.writable } }
+
+    func setCalendarEnabled(_ on: Bool) {
+        guard on else {
+            calendarEnabled = false
+            refreshCalendar()
+            return
+        }
+        if calendarStore.isAuthorized {
+            calendarEnabled = true
+            refreshCalendar()
+        } else if calendarStore.isDenied {
+            calendarEnabled = false
+            calendarDenied = true
+            notice = "Calendar access is off for this app. Turn it on in the iPad's Settings ▸ Privacy & Security ▸ Calendars (or Settings ▸ Planner), then try again."
+        } else {
+            calendarStore.requestAccess { [weak self] ok in
+                guard let self = self else { return }
+                self.calendarEnabled = ok
+                self.calendarDenied = !ok
+                if ok { self.refreshCalendar() }
+                else { self.notice = "Without calendar access the planner can't show your events. You can allow it later in Settings ▸ Privacy & Security ▸ Calendars." }
+            }
+        }
+    }
+
+    func setCalendarVisible(_ id: String, _ visible: Bool) {
+        if visible { hiddenCalendars.remove(id) } else { hiddenCalendars.insert(id) }
+        reloadCalendarEvents()
+    }
+
+    func isCalendarVisible(_ id: String) -> Bool { !hiddenCalendars.contains(id) }
+
+    /// Re-reads the calendar list and events (app opened, calendar changed, settings changed).
+    func refreshCalendar() {
+        calendarDenied = calendarStore.isDenied
+        guard calendarEnabled, calendarStore.isAuthorized else {
+            calendarWindow = nil
+            if !calendarList.isEmpty { calendarList = [] }
+            if !calendarEvents.isEmpty { calendarEvents = [] }
+            return
+        }
+        calendarList = calendarStore.calendars()
+        if let d = defaultCalendarID, !calendarList.contains(where: { $0.id == d && $0.writable }) { defaultCalendarID = nil }
+        reloadCalendarEvents()
+    }
+
+    private func calendarChanged() {
+        calendarReload?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.refreshCalendar() }
+        calendarReload = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+    }
+
+    /// Makes sure calendar events are loaded for the days being looked at (about 6 months back, 11 ahead).
+    private func ensureCalendarWindow(around d: Date) {
+        calendarFocus = d
+        guard calendarEnabled, calendarStore.isAuthorized else { return }
+        if let w = calendarWindow, d >= Week.day(60, of: w.from), d <= Week.day(-60, of: w.to) { return }
+        reloadCalendarEvents()
+    }
+
+    private func reloadCalendarEvents() {
+        guard calendarEnabled, calendarStore.isAuthorized else { return }
+        let from = Week.day(-200, of: calendarFocus), to = Week.day(330, of: calendarFocus)
+        calendarWindow = (from, to)
+        calendarEvents = calendarStore.events(from: from, to: to, hidden: hiddenCalendars)
+    }
+
+    /// Writes an event to the iPad's Calendar. Returns a message if it didn't work, nil if it did.
+    func saveToCalendar(_ e: PlannerEvent, calendarID: String, isNew: Bool) -> String? {
+        do {
+            try calendarStore.save(e, calendarID: calendarID, isNew: isNew)
+        } catch let p as CalendarProblem {
+            return p.message
+        } catch {
+            return "Calendar wouldn't save that."
+        }
+        reloadCalendarEvents()
+        return nil
+    }
+
+    func deleteFromCalendar(_ id: String, andFuture: Bool) -> String? {
+        do {
+            try calendarStore.delete(id, andFuture: andFuture)
+        } catch let p as CalendarProblem {
+            return p.message
+        } catch {
+            return "Calendar wouldn't delete that."
+        }
+        reloadCalendarEvents()
+        return nil
+    }
+
+    private func rebuildAllCategories() {
+        allCategories = categories + calendarList.map { EventCategory(id: $0.catID, name: $0.title, color: $0.color) }
+    }
+
+    /// Merges the calendar's events with the planner's own and gives each calendar event the first
+    /// writing line that's free on every day it covers (so they never sit on top of your own events).
+    private func rebuildAllEvents() {
+        guard !calendarEvents.isEmpty else {
+            if !allEvents.isEmpty || !events.isEmpty { allEvents = events }
+            return
+        }
+        let from = calendarEvents.map { $0.start }.min() ?? Date()
+        let to = calendarEvents.map { $0.end }.max() ?? Date()
+        var used: [String: Set<Int>] = [:]
+        for e in expandEvents(events, from: from, to: to) {
+            for d in 0..<e.days {
+                used[Week.key(Week.day(d, of: e.start)), default: []].formUnion(e.line..<(e.line + e.lines))
+            }
+        }
+        let sorted = calendarEvents.sorted { a, b in
+            if a.date != b.date { return a.date < b.date }
+            if a.days != b.days { return a.days > b.days }
+            if (a.startMin ?? -1) != (b.startMin ?? -1) { return (a.startMin ?? -1) < (b.startMin ?? -1) }
+            return a.title < b.title
+        }
+        var placed: [PlannerEvent] = []
+        placed.reserveCapacity(sorted.count)
+        for var e in sorted {
+            let dayKeys = (0..<e.days).map { Week.key(Week.day($0, of: e.start)) }
+            let dayLines = (0..<e.days).map { lines(on: Week.day($0, of: e.start)) }
+            var line = 0
+            var found = false
+            let most = (dayLines.min() ?? Page.lines)
+            for l in 0..<most where !dayKeys.contains(where: { used[$0]?.contains(l) ?? false }) {
+                line = l
+                found = true
+                break
+            }
+            if !found { line = max(most - 1, 0) }       // day is full: sits on the last line until you add a line with +
+            e.line = line
+            for k in dayKeys { used[k, default: []].insert(line) }
+            placed.append(e)
+        }
+        allEvents = events + placed
     }
 
     // MARK: storage location

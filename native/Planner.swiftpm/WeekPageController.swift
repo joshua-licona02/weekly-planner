@@ -139,8 +139,8 @@ final class WeekPageController: UIViewController, PKCanvasViewDelegate, PKToolPi
 
     func refreshEvents() {
         guard let m = model else { return }
-        paper.categories = m.categories
-        paper.events = m.events
+        paper.categories = m.allCategories
+        paper.events = m.allEvents
         paper.holidays = (0..<7).map { m.holidays(on: Week.day($0, of: week)) }
     }
 
@@ -239,7 +239,7 @@ final class WeekPageController: UIViewController, PKCanvasViewDelegate, PKToolPi
     }
 
     private func geometry(_ m: PlannerModel) -> [EventGeo] {
-        EventLayout.geometry(week: week, layout: layout, events: m.events)
+        EventLayout.geometry(week: week, layout: layout, events: m.allEvents)
     }
 
     /// A finger tap on a day's + or − button.

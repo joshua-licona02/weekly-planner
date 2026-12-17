@@ -32,6 +32,44 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Show my calendars", isOn: Binding(get: { model.calendarEnabled },
+                                                               set: { model.setCalendarEnabled($0) }))
+                    if model.calendarEnabled && model.calendarGranted {
+                        ForEach(model.calendarList) { c in
+                            Button {
+                                model.setCalendarVisible(c.id, !model.isCalendarVisible(c.id))
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Circle().fill(Color(UIColor(hexString: c.color))).frame(width: 14, height: 14)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(c.title).foregroundStyle(Color.primary)
+                                        Text(c.writable ? c.account : "\(c.account) · read-only")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if model.isCalendarVisible(c.id) { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                                }
+                            }
+                        }
+                        if !model.writableCalendars.isEmpty {
+                            Picker("New typed events go to", selection: $model.defaultCalendarID) {
+                                Text("Planner only").tag(String?.none)
+                                ForEach(model.writableCalendars) { c in Text(c.title).tag(String?.some(c.id)) }
+                            }
+                        }
+                    }
+                    if model.calendarDenied {
+                        Button("Open iPad Settings to allow calendar access") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        }
+                    }
+                } header: {
+                    Text("Calendar")
+                } footer: {
+                    Text("Shows the calendars on this iPad (iCloud, Google, Outlook … whatever is in Settings ▸ Calendar) right on your planner pages and in Month view. Changes you make on your phone appear here within seconds, and events you add, move, stretch or delete here are saved to the real calendar. Calendar events pick the writing line that's free; add a line with + if a day is full. Your own handwritten planner events stay separate and are never sent to a calendar unless you choose one in the event card.")
+                }
+
+                Section {
                     Toggle("US federal holidays", isOn: $model.showFederalHolidays)
                     Toggle("Popular observances", isOn: $model.showObservances)
                 } header: {

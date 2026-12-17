@@ -33,7 +33,7 @@ final class BookController: UIViewController, UIPageViewControllerDataSource, UI
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.applyTheme() }
             .store(in: &bag)
-        Publishers.CombineLatest4(model.$events, model.$categories, model.$showFederalHolidays, model.$showObservances)
+        Publishers.CombineLatest4(model.$allEvents, model.$allCategories, model.$showFederalHolidays, model.$showObservances)
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.pages.forEach { $0.refreshEvents() } }

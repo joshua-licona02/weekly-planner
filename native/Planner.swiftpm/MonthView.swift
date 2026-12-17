@@ -147,7 +147,7 @@ struct MonthView: View {
         let cellH = size.height / CGFloat(max(weeks, 1))
         let row = min(max(Int(p.y / cellH), 0), weeks - 1)
         let col = min(max(Int(p.x / cellW), 0), 6)
-        let lay = monthRowLayout(weekStart: Week.adding(row, to: gridStart), events: model.events, maxLanes: maxLanes)
+        let lay = monthRowLayout(weekStart: Week.adding(row, to: gridStart), events: model.allEvents, maxLanes: maxLanes)
         let localY = p.y - CGFloat(row) * cellH
         for seg in lay.segs {
             let x0 = cellW * CGFloat(seg.start) + 4
@@ -324,7 +324,7 @@ private struct MonthWeekRow: View {
     }
 
     private func layout() -> MonthLayout {
-        monthRowLayout(weekStart: weekStart, events: model.events, maxLanes: maxLanes)
+        monthRowLayout(weekStart: weekStart, events: model.allEvents, maxLanes: maxLanes)
     }
 }
 
@@ -364,7 +364,7 @@ struct DayCard: View {
     let onAction: (Action) -> Void
 
     var body: some View {
-        let dayEvents = expandEvents(model.events, from: date, to: date)
+        let dayEvents = expandEvents(model.allEvents, from: date, to: date)
             .sorted { ($0.startMin ?? -1, $0.title) < ($1.startMin ?? -1, $1.title) }
         let holidays = model.holidays(on: date)
         NavigationStack {

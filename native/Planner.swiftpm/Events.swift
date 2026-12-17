@@ -15,6 +15,11 @@ struct PlannerEvent: Codable, Identifiable, Equatable {
     var repeatRule: String  // "none", "daily", "weekly", "biweekly", "monthly", "yearly"
     var until: String?      // last day a repeat may start, "yyyy-MM-dd"
 
+    // Only set on events that come from the iPad's Calendar (never saved in the planner's own files).
+    var ekID: String?       // the calendar event's identifier
+    var ekRepeat: String?   // its repeat as seen by the planner: "none", "daily" … or "custom" (only Calendar can edit those)
+    var ekUntil: String?    // last day of its repeat, "yyyy-MM-dd"
+
     init(id: String = UUID().uuidString, date: String, days: Int = 1, line: Int = 0, lines: Int = 1,
          cat: String, title: String = "", hrs: Double = 0) {
         self.id = id; self.date = date; self.days = days; self.line = line
@@ -37,11 +42,16 @@ struct PlannerEvent: Codable, Identifiable, Equatable {
         endMin = try? c.decode(Int.self, forKey: .endMin)
         repeatRule = (try? c.decode(String.self, forKey: .repeatRule)) ?? "none"
         until = try? c.decode(String.self, forKey: .until)
+        ekID = try? c.decode(String.self, forKey: .ekID)
+        ekRepeat = try? c.decode(String.self, forKey: .ekRepeat)
+        ekUntil = try? c.decode(String.self, forKey: .ekUntil)
     }
 
     var start: Date { Week.date(fromKey: date) ?? Week.calendar.startOfDay(for: Date()) }
     var end: Date { Week.day(days - 1, of: start) }
     var repeats: Bool { repeatRule != "none" }
+    /// Comes from (and is saved back to) the iPad's Calendar.
+    var isCalendar: Bool { ekID != nil }
 
     /// Occurrences of a repeating event are copies with ids like "<series id>#2026-10-04".
     var seriesID: String { id.components(separatedBy: "#").first ?? id }
