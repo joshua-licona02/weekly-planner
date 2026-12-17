@@ -202,6 +202,7 @@ final class PlannerModel: ObservableObject {
         didSet {
             if !loading { Storage.shared.writeJSON(categories, "categories.json") }
             rebuildAllCategories()
+            rebuildAllEvents()
         }
     }
     /// Lines added to a day with its + button (day key -> extra lines).
@@ -223,11 +224,18 @@ final class PlannerModel: ObservableObject {
         didSet { UserDefaults.standard.set(Array(hiddenCalendars), forKey: "calendarsHidden") }
     }
     /// Calendar that typed events are saved to by default (nil = the planner only).
+    /// Which planner category a calendar's events use: no entry = match by name automatically, "" = the calendar's own color.
+    @Published var calendarCategoryMap: [String: String] = [:] {
+        didSet {
+            UserDefaults.standard.set(calendarCategoryMap, forKey: "calendarCategories")
+            rebuildAllEvents()
+        }
+    }
     @Published var defaultCalendarID: String? = nil {
         didSet { UserDefaults.standard.set(defaultCalendarID, forKey: "calendarDefault") }
     }
     @Published private(set) var calendarList: [CalendarInfo] = [] {
-        didSet { rebuildAllCategories() }
+        didSet { rebuildAllCategories(); rebuildAllEvents() }
     }
     @Published private(set) var calendarEvents: [PlannerEvent] = [] {
         didSet { rebuildAllEvents() }
@@ -243,10 +251,10 @@ final class PlannerModel: ObservableObject {
     private var calendarFocus = Date()
     private var calendarReload: DispatchWorkItem?
     @Published var showFederalHolidays: Bool {
-        didSet { UserDefaults.standard.set(showFederalHolidays, forKey: "holidaysFederal") }
+        didSet { UserDefaults.standard.set(showFederalHolidays, forKey: "holidaysFederal"); rebuildAllEvents() }
     }
     @Published var showObservances: Bool {
-        didSet { UserDefaults.standard.set(showObservances, forKey: "holidaysObservances") }
+        didSet { UserDefaults.standard.set(showObservances, forKey: "holidaysObservances"); rebuildAllEvents() }
     }
     /// The Notes tab's notes, newest first.
     @Published var notes: [NoteInfo] = [] {
@@ -274,6 +282,7 @@ final class PlannerModel: ObservableObject {
         calendarEnabled = UserDefaults.standard.bool(forKey: "calendarOn")
         hiddenCalendars = Set(UserDefaults.standard.stringArray(forKey: "calendarsHidden") ?? [])
         defaultCalendarID = UserDefaults.standard.string(forKey: "calendarDefault")
+        calendarCategoryMap = UserDefaults.standard.dictionary(forKey: "calendarCategories") as? [String: String] ?? [:]
         calendarStore.onChange = { [weak self] in self?.calendarChanged() }
         refreshCalendar()
     }
@@ -426,7 +435,7 @@ final class PlannerModel: ObservableObject {
             e.date = Week.key(Week.day(Week.days(from: old.start, to: new.start), of: old.start))
             e.days = new.days
             if e.date == old.date && e.days == old.days { return }      // only the line changed: nothing to save
-            if let problem = saveToCalendar(e, calendarID: old.cat.replacingOccurrences(of: CalendarInfo.catPrefix, with: ""), isNew: false) {
+            if let problem = saveToCalendar(e, calendarID: old.ekCal ?? "", isNew: false) {
                 notice = problem
             }
             return
@@ -441,7 +450,7 @@ final class PlannerModel: ObservableObject {
     }
 
     func upsert(_ e: PlannerEvent) {
-        if e.isCalendar { _ = saveToCalendar(e, calendarID: e.cat.replacingOccurrences(of: CalendarInfo.catPrefix, with: ""), isNew: false); return }
+        if e.isCalendar { _ = saveToCalendar(e, calendarID: e.ekCal ?? "", isNew: false); return }
         var e = e
         e.lines = min(max(e.lines, 1), Page.lines)
         e.line = min(max(e.line, 0), max(lines(on: e.start) - e.lines, 0))
@@ -566,6 +575,30 @@ final class PlannerModel: ObservableObject {
         return nil
     }
 
+    /// The planner category a calendar's events are shown with (its color and name).
+    func categoryID(forCalendar id: String) -> String {
+        guard let c = calendarList.first(where: { $0.id == id }) else { return CalendarInfo.catPrefix + id }
+        if let m = calendarCategoryMap[id] {
+            if m.isEmpty { return c.catID }
+            if categories.contains(where: { $0.id == m }) { return m }
+        }
+        return autoCategory(for: c)?.id ?? c.catID
+    }
+
+    /// Matches a calendar to a planner category by name: "Work" ↔ Work, "Church" ↔ Church & Faith, "School" ↔ School / Study.
+    func autoCategory(for c: CalendarInfo) -> EventCategory? {
+        func words(_ s: String) -> Set<String> {
+            let stop: Set<String> = ["and", "the", "calendar", "cal", "my", "events", "for"]
+            return Set(s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { $0.count >= 3 && !stop.contains($0) })
+        }
+        let title = c.title.lowercased().trimmingCharacters(in: .whitespaces)
+        if let exact = categories.first(where: { $0.name.lowercased().trimmingCharacters(in: .whitespaces) == title }) { return exact }
+        let w = words(c.title)
+        guard !w.isEmpty else { return nil }
+        return categories.first { !words($0.name).isDisjoint(with: w) }
+    }
+
     private func rebuildAllCategories() {
         allCategories = categories + calendarList.map { EventCategory(id: $0.catID, name: $0.title, color: $0.color) }
     }
@@ -585,7 +618,20 @@ final class PlannerModel: ObservableObject {
                 used[Week.key(Week.day(d, of: e.start)), default: []].formUnion(e.line..<(e.line + e.lines))
             }
         }
-        let sorted = calendarEvents.sorted { a, b in
+        // The same event can sit in two calendars (invites, shared calendars), and a calendar can also carry holidays
+        // the planner already shows by itself: show each only once.
+        var seen = Set<String>()
+        var holidayNames: [String: Set<String>] = [:]
+        let unique = calendarEvents.filter { e in
+            let key = [e.title.lowercased(), e.date, String(e.days), String(e.startMin ?? -1), String(e.endMin ?? -1)].joined(separator: "|")
+            if !seen.insert(key).inserted { return false }
+            if e.startMin == nil && e.days == 1 {
+                if holidayNames[e.date] == nil { holidayNames[e.date] = Set(holidays(on: e.start).map { $0.name.lowercased() }) }
+                if holidayNames[e.date]?.contains(e.title.lowercased()) == true { return false }
+            }
+            return true
+        }
+        let sorted = unique.sorted { a, b in
             if a.date != b.date { return a.date < b.date }
             if a.days != b.days { return a.days > b.days }
             if (a.startMin ?? -1) != (b.startMin ?? -1) { return (a.startMin ?? -1) < (b.startMin ?? -1) }
@@ -606,6 +652,7 @@ final class PlannerModel: ObservableObject {
             }
             if !found { line = max(most - 1, 0) }       // day is full: sits on the last line until you add a line with +
             e.line = line
+            e.cat = categoryID(forCalendar: e.ekCal ?? "")
             for k in dayKeys { used[k, default: []].insert(line) }
             placed.append(e)
         }

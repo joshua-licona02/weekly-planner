@@ -32,7 +32,7 @@ struct EventEditor: View {
         let untilKey = e.isCalendar ? e.ekUntil : e.until
         _repeatRule = State(initialValue: e.isCalendar ? (e.ekRepeat ?? "none") : e.repeatRule)
         _hasUntil = State(initialValue: untilKey != nil)
-        _destination = State(initialValue: e.isCalendar ? String(e.cat.dropFirst(CalendarInfo.catPrefix.count)) : "planner")
+        _destination = State(initialValue: e.isCalendar ? (e.ekCal ?? "planner") : "planner")
         _until = State(initialValue: untilKey.flatMap { Week.date(fromKey: $0) }
                        ?? (cal.date(byAdding: .month, value: 3, to: firstDay) ?? firstDay))
         _open = State(initialValue: nil)
@@ -228,7 +228,8 @@ struct EventEditor: View {
             e.hrs = timedHours
         }
         if destination != "planner" {
-            e.cat = CalendarInfo.catPrefix + destination
+            e.ekCal = destination
+            e.cat = model.categoryID(forCalendar: destination)
             e.repeatRule = "none"
             e.until = nil
             e.ekRepeat = repeatRule

@@ -29,7 +29,6 @@ struct StatsView: View {
     private enum Bucket { case day, week, month }
 
     var body: some View {
-        let t = model.theme
         let win = window()
         let recs = records(from: win.from, to: win.to)
         let total = recs.reduce(0) { $0 + $1.value }
@@ -54,10 +53,10 @@ struct StatsView: View {
                 }
                 HStack {
                     if range == .week || range == .month {
-                        Button { shift(-1) } label: { Image(systemName: "chevron.left") }
-                        Button { shift(1) } label: { Image(systemName: "chevron.right") }
+                        Button { shift(-1) } label: { Image(systemName: "chevron.left.circle.fill") }
+                        Button { shift(1) } label: { Image(systemName: "chevron.right.circle.fill") }
                     }
-                    Text(win.label).font(.headline)
+                    Text(win.label).font(.title3.weight(.semibold))
                     Spacer()
                 }
 
@@ -68,11 +67,11 @@ struct StatsView: View {
                              ? "Hours only count when you add them to an event (open an event and pick hours)."
                              : "Switch to Events mode on the Planner, then tap a line to type an event or drag down over your handwriting to tag it.")
                             .multilineTextAlignment(.center)
-                            .foregroundStyle(Color(t.muted))
+                            .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(40)
-                    .background(Color(t.header), in: RoundedRectangle(cornerRadius: 12))
+                    .card()
                 } else {
                     HStack(spacing: 12) {
                         tile("Total", format(total))
@@ -89,7 +88,7 @@ struct StatsView: View {
                                 Text(model.name(for: item.key)).frame(width: 150, alignment: .leading).lineLimit(1)
                                 GeometryReader { g in
                                     ZStack(alignment: .leading) {
-                                        Capsule().fill(Color(t.line))
+                                        Capsule().fill(Color(.tertiarySystemFill))
                                         Capsule().fill(Color(model.color(for: item.key)))
                                             .frame(width: g.size.width * CGFloat(item.value / ranked[0].value))
                                     }
@@ -102,7 +101,7 @@ struct StatsView: View {
                         }
                     }
                     .padding()
-                    .background(Color(t.header), in: RoundedRectangle(cornerRadius: 12))
+                    .card()
 
                     VStack(alignment: .leading) {
                         Text("\(metric.rawValue) over time").font(.headline)
@@ -117,25 +116,24 @@ struct StatsView: View {
                         .frame(height: 260)
                     }
                     .padding()
-                    .background(Color(t.header), in: RoundedRectangle(cornerRadius: 12))
+                    .card()
                 }
             }
             .padding()
             .frame(maxWidth: 1000)
             .frame(maxWidth: .infinity)
         }
-        .foregroundStyle(Color(t.ink))
-        .background(Color(t.paper))
+        .background(Color(.systemGroupedBackground))
     }
 
     private func tile(_ label: String, _ value: String, color: Color? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label.uppercased()).font(.caption).foregroundStyle(Color(model.theme.muted))
-            Text(value).font(.title2.bold()).foregroundStyle(color ?? Color(model.theme.ink)).lineLimit(1)
+            Text(label.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(value).font(.system(.title2, design: .rounded).bold()).foregroundStyle(color ?? Color.primary).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
-        .background(Color(model.theme.header), in: RoundedRectangle(cornerRadius: 12))
+        .card()
     }
 
     private func format(_ v: Double) -> String {
@@ -243,5 +241,12 @@ struct StatsView: View {
             }
         }
         return points
+    }
+}
+
+private extension View {
+    /// An iOS "grouped" card: white (or dark gray) rounded block on the grouped background.
+    func card() -> some View {
+        background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }

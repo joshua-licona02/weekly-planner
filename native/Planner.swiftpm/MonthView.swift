@@ -3,9 +3,6 @@ import SwiftUI
 /// Full month calendar. Multi-day events show as one bar across their days.
 struct MonthView: View {
     @EnvironmentObject var model: PlannerModel
-    @State private var picking = false
-    @State private var pickMonth = 1
-    @State private var pickYear = 2026
     @State private var selectedDay: DayPick?
     @StateObject private var ink = MonthInk()
     @AppStorage("monthShowWriting") private var showInk = true
@@ -14,33 +11,16 @@ struct MonthView: View {
         model.monthAnchor = Week.calendar.date(byAdding: .month, value: n, to: Week.monthStart(model.monthAnchor)) ?? model.monthAnchor
     }
 
+    /// Month navigation lives in the top bar (arrows, tap the title to jump to a date), so this strip
+    /// only has what's specific to Month view.
     private var header: some View {
-        HStack(spacing: 14) {
-            Button { withAnimation { shift(-1) } } label: {
-                Image(systemName: "chevron.left.circle.fill").font(.title)
-            }
-            Button {
-                let cal = Week.calendar
-                pickMonth = cal.component(.month, from: model.monthAnchor)
-                pickYear = cal.component(.year, from: model.monthAnchor)
-                picking = true
-            } label: {
-                HStack(spacing: 6) {
-                    Text(Week.monthYear(model.monthAnchor)).font(.title2.bold())
-                    Image(systemName: "chevron.down").font(.callout.weight(.bold))
-                }
-            }
-            Button { withAnimation { shift(1) } } label: {
-                Image(systemName: "chevron.right.circle.fill").font(.title)
-            }
+        HStack(spacing: 12) {
             Spacer()
             Toggle(isOn: $showInk) {
                 Label("Writing", systemImage: showInk ? "scribble.variable" : "eye.slash")
             }
             .toggleStyle(.button)
             .accessibilityHint("Show or hide your handwriting in Month view")
-            Button("This month") { model.monthAnchor = Date() }
-                .buttonStyle(.bordered)
             Button {
                 let cal = Week.calendar
                 let today = cal.startOfDay(for: Date())
@@ -53,41 +33,7 @@ struct MonthView: View {
         }
         .tint(Color(model.theme.accent))
         .padding(.horizontal, 14)
-        .padding(.top, 10)
-    }
-
-    private var monthPicker: some View {
-        NavigationStack {
-            HStack(spacing: 0) {
-                Picker("Month", selection: $pickMonth) {
-                    ForEach(1...12, id: \.self) { m in
-                        Text(Week.calendar.monthSymbols[m - 1]).tag(m)
-                    }
-                }
-                .pickerStyle(.wheel)
-                Picker("Year", selection: $pickYear) {
-                    ForEach(2000...2100, id: \.self) { y in
-                        Text(String(y)).tag(y)
-                    }
-                }
-                .pickerStyle(.wheel)
-            }
-            .padding()
-            .navigationTitle("Choose a month")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { picking = false } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Go") {
-                        if let d = Week.calendar.date(from: DateComponents(year: pickYear, month: pickMonth, day: 1)) {
-                            model.monthAnchor = d
-                        }
-                        picking = false
-                    }
-                }
-            }
-        }
-        .presentationDetents([.medium])
+        .padding(.top, 8)
     }
 
     var body: some View {
@@ -103,7 +49,6 @@ struct MonthView: View {
                     withAnimation { shift(v.translation.width < 0 ? 1 : -1) }   // swipe left = next month
                 }
         )
-        .sheet(isPresented: $picking) { monthPicker }
         .onAppear { prepareInk() }
         .onChange(of: model.monthAnchor) { _ in prepareInk() }
         .onChange(of: showInk) { _ in prepareInk() }
@@ -173,7 +118,8 @@ struct MonthView: View {
             HStack(spacing: 0) {
                 ForEach(0..<7, id: \.self) { i in
                     Text(Week.weekday(Week.day(i, of: gridStart)).uppercased())
-                        .font(.caption.weight(.bold))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color(t.muted))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 6)
@@ -200,7 +146,8 @@ struct MonthView: View {
         }
         .foregroundStyle(Color(t.ink))
         .background(Color(t.paper))
-        .overlay(Rectangle().stroke(Color(t.border), lineWidth: 2))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color(t.line), lineWidth: 1))
         .padding(10)
     }
 }
@@ -264,7 +211,7 @@ private struct MonthWeekRow: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
                 Text("\(cal.component(.day, from: date))")
-                    .font(.system(size: 16, weight: .bold, design: .serif))
+                    .font(.system(size: 16, weight: isToday ? .bold : .medium, design: .rounded))
                     .frame(width: 28, height: 28)
                     .background(isToday ? Color(t.accent) : Color.clear, in: Circle())
                     .foregroundStyle(isToday ? Color.white : Color(t.ink).opacity(inMonth ? 1 : 0.4))
